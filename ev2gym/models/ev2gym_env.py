@@ -252,7 +252,7 @@ class EV2Gym(gym.Env):
         np.random.seed(self.seed)
         random.seed(self.seed)
 
-        if self.tr_seed == -1:
+        if self.config['tr_seed'] == -1:
             self.tr_seed = self.seed
         self.tr_rng = np.random.default_rng(seed=self.tr_seed)
 

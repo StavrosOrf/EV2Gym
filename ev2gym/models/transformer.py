@@ -291,15 +291,14 @@ class Transformer():
 
     def get_how_overloaded(self) -> float:
         '''
-        Check how overloaded the transformer is
-
-        Returns:
-            - a amps value if the transformer is overloaded
+        Returns how much the transformer is outside its limits (kW, >= 0)
         '''
-        if self.is_overloaded():
-            return np.abs(self.current_power - self.max_power[self.current_step])
-        else:
+        if not self.is_overloaded():
             return 0
+        t = self.current_step
+        if self.current_power > self.max_power[t]:
+            return self.current_power - self.max_power[t]
+        return self.min_power[t] - self.current_power
 
     def __str__(self) -> str:
 
