@@ -3,6 +3,10 @@
 
 import math
 import numpy as np
+from ev2gym.rl_agent.degradation import usure_ev
+
+PRIX_KWH_BATTERIE = 120.0   # €/kWh de batterie neuve
+FIN_DE_VIE = 0.2            # batterie usée après 20 % de perte de capacité
 
 def SquaredTrackingErrorReward(env,*args):
     '''This reward function is the squared tracking error that uses the minimum of the power setpoints and the charge power potential
@@ -144,6 +148,25 @@ def V2G_profitmax(env, total_costs, user_satisfaction_list, *args):
     # v_m = env.node_voltage[:, current_step]
 
     # loss_v = np.minimum(np.zeros_like(v_m), 0.05 - np.abs(1-v_m)).sum()
+    return (reward + user_costs)
+
+def recompense_v2g(env, total_costs, user_satisfaction_list, *args):
+
+    reward = total_costs
+
+    user_costs = 0
+    for ev in env.departing_evs:
+
+        if min(ev.desired_capacity, ev.max_energy_AFAP) > ev.current_capacity:
+            user_costs += -5 * (min(ev.desired_capacity, ev.max_energy_AFAP) - ev.current_capacity) 
+        
+        d_cal, d_cyc = usure_ev(ev)
+        prix_batterie = PRIX_KWH_BATTERIE * ev.battery_capacity / FIN_DE_VIE
+        reward -= prix_batterie * (d_cal + d_cyc)
+
+    W_SURCHARGE = 50.0       
+    surcharge = sum(tr.get_how_overloaded() for tr in env.transformers) * env.timescale / 60   # kWh
+    reward -= W_SURCHARGE * surcharge
     return (reward + user_costs)
 
 
