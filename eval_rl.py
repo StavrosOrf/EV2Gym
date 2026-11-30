@@ -1,12 +1,14 @@
 """Évaluation des contrôleurs de recharge sur des journées identiques.
 
 Usage : python eval_rl.py
-Sorties : results/eval_rl.csv (une ligne par scénario, méthode et journée)
-          results/eval_rl.md  (tableaux récapitulatifs)
+Sorties : results/eval_rl_revente_<facteur>.csv (une ligne par méthode et journée)
+          results/eval_rl_revente_<facteur>.md  (tableaux récapitulatifs)
+Le facteur de revente est lu dans la configuration (discharge_price_factor).
 """
 import os
 
 import numpy as np
+import yaml
 import pandas as pd
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
@@ -17,32 +19,25 @@ from ev2gym.rl_agent.reward import recompense_v2g, PRIX_KWH_BATTERIE, FIN_DE_VIE
 from ev2gym.rl_agent.etat import etat_v2g
 from ev2gym.securite import CoucheSecurite, CoucheTransformateur
 
+CONFIG = "ev2gym/example_config_files/config_rl.yaml"
 JOURNEES = range(1000, 1100)
 REFERENCE = "Charge au plus vite + couche transfo"
 
 sans_v2g = lambda env: CoucheSecurite(env, v2g=False)
 
-# scénario -> (fichier de configuration, [(méthode, agent, couche de sécurité)])
-SCENARIOS = {
-    "projet (revente x1,0)": ("ev2gym/example_config_files/V2GProfitPlusLoads.yaml", [
-        ("Charge au plus vite",                  None,               None),
-        (REFERENCE,                              None,               CoucheTransformateur),
-        ("Aléatoire + couche",                   "aleatoire",        CoucheSecurite),
-        ("PPO entraîné sans couche",             "ppo_sans_safety",  None),
-        ("PPO entraîné sans couche, + couche",   "ppo_sans_safety",  CoucheSecurite),
-        ("PPO v1 avec couche (ppo_safe)",        "ppo_safe",         CoucheSecurite),
-        ("PPO v2 avec couche (ppo_safe_v2)",     "ppo_safe_v2",      CoucheSecurite),
-        ("PPO v3 avec couche, usure dense",      "ppo_safe_v3",      CoucheSecurite),
-        ("PPO v4 avec couche, poids B",          "ppo_safe_v4",      CoucheSecurite),
-        ("PPO G2V (sans revente)",               "ppo_g2v",          sans_v2g),
-    ]),
-    "article (revente x1,2)": ("configs/article.yaml", [
-        ("Charge au plus vite",                  None,               None),
-        (REFERENCE,                              None,               CoucheTransformateur),
-        ("PPO avec V2G + couche",                "ppo_v2g_article",  CoucheSecurite),
-        ("PPO G2V (sans revente)",               "ppo_g2v_article",  sans_v2g),
-    ]),
-}
+# (méthode, agent, couche de sécurité) ; agent None = charge au plus vite
+METHODES = [
+    ("Charge au plus vite",                  None,               None),
+    (REFERENCE,                              None,               CoucheTransformateur),
+    ("Aléatoire + couche",                   "aleatoire",        CoucheSecurite),
+    ("PPO entraîné sans couche",             "ppo_sans_safety",  None),
+    ("PPO entraîné sans couche, + couche",   "ppo_sans_safety",  CoucheSecurite),
+    ("PPO v1 avec couche (ppo_safe)",        "ppo_safe",         CoucheSecurite),
+    ("PPO v2 avec couche (ppo_safe_v2)",     "ppo_safe_v2",      CoucheSecurite),
+    ("PPO v3 avec couche, usure dense",      "ppo_safe_v3",      CoucheSecurite),
+    ("PPO v4 avec couche, poids B",          "ppo_safe_v4",      CoucheSecurite),
+    ("PPO G2V (sans revente)",               "ppo_g2v",          sans_v2g),
+]
 
 # Orfanoudakis et al., EV2Gym, Table VII (100 tirages, EV2Gym 1.0)
 ARTICLE = pd.DataFrame([
@@ -144,65 +139,56 @@ def ecarts_apparies(d, ordre):
 
 
 def main():
+    with open(CONFIG, encoding="utf-8") as f:
+        facteur = yaml.safe_load(f)["discharge_price_factor"]
+    nom = f"eval_rl_revente_{float(facteur):.1f}"
+
     lignes = []
-    for scenario, (config, methodes) in SCENARIOS.items():
-        if not os.path.exists(config):
-            print(f"[{scenario}] configuration absente ({config}), scénario ignoré")
+    for methode, agent, couche in METHODES:
+        politique = politique_de(CONFIG, agent)
+        if politique is None:
+            print(f"{methode} : results/{agent}.zip absent, méthode ignorée")
             continue
-        for nom, agent, couche in methodes:
-            politique = politique_de(config, agent)
-            if politique is None:
-                print(f"[{scenario}] {nom} : results/{agent}.zip absent, méthode ignorée")
-                continue
-            print(f"[{scenario}] {nom}")
-            for g in JOURNEES:
-                lignes.append({"scénario": scenario, "méthode": nom, "graine": g,
-                               **jouer(config, g, politique, couche)})
+        print(methode)
+        for g in JOURNEES:
+            lignes.append({"méthode": methode, "graine": g, **jouer(CONFIG, g, politique, couche)})
 
     os.makedirs("results", exist_ok=True)
-    df = pd.DataFrame(lignes)
-    df.drop(columns="scénario").to_csv("results/eval_rl.csv", index=False)
+    d = pd.DataFrame(lignes)
+    d.to_csv(f"results/{nom}.csv", index=False)
+
+    ordre = list(dict.fromkeys(d["méthode"]))
+    moy = d.groupby("méthode")[COLONNES].mean().loc[ordre]
+    ecarts = ecarts_apparies(d, ordre)
+    art = (d.groupby("méthode")[COLONNES_ARTICLE].mean().loc[ordre].round(1).astype(str) + " ± "
+           + d.groupby("méthode")[COLONNES_ARTICLE].std().loc[ordre].round(1).astype(str))
 
     pd.set_option("display.width", 220)
-    md = [f"# Évaluation sur {len(JOURNEES)} journées (graines {JOURNEES.start}-{JOURNEES.stop - 1})\n",
+    titre = (f"Évaluation sur {len(JOURNEES)} journées (graines {JOURNEES.start}-{JOURNEES.stop - 1}), "
+             f"revente x{float(facteur):.1f}")
+    print(f"\n=== {titre} : moyennes par journée ===")
+    print(moy.round(2).to_string())
+    print(f"\nÉcart apparié avec « {REFERENCE} » (moyenne ± erreur-type) :")
+    print(ecarts.to_string(index=False))
+    print("\nIndicateurs de l'article (moyenne ± écart-type) :")
+    print(art.to_string())
+    print("\nTable VII de l'article (EV2Gym 1.0, revente x1,2) :")
+    print(ARTICLE.to_string(index=False))
+    print(f"\nSolaire sous la limite basse sans véhicule : {d['en dessous sans VE'].mean():.2f} kWh/jour")
+
+    md = [f"# {titre}\n",
           "Coût = électricité + usure de la batterie (€/jour). "
-          "Profit = électricité seule, comme dans l'article.\n"]
-
-    for scenario in df["scénario"].unique():
-        d = df[df["scénario"] == scenario]
-        ordre = list(dict.fromkeys(d["méthode"]))
-        moy = d.groupby("méthode")[COLONNES].mean().loc[ordre]
-        ecarts = ecarts_apparies(d, ordre)
-        art = (d.groupby("méthode")[COLONNES_ARTICLE].mean().loc[ordre].round(1).astype(str) + " ± "
-               + d.groupby("méthode")[COLONNES_ARTICLE].std().loc[ordre].round(1).astype(str))
-
-        print(f"\n=== Scénario {scenario} : moyennes par journée ===")
-        print(moy.round(2).to_string())
-        print(f"\nÉcart apparié avec « {REFERENCE} » (moyenne ± erreur-type) :")
-        print(ecarts.to_string(index=False))
-        print("\nIndicateurs de l'article (moyenne ± écart-type) :")
-        print(art.to_string())
-
-        md.append(f"\n## Scénario {scenario}\n")
-        md.append(en_markdown(moy.round(2).reset_index()))
-        md.append(f"\n\nÉcart apparié avec « {REFERENCE} » (moyenne ± erreur-type) :\n")
-        md.append(en_markdown(ecarts))
-        md.append("\n\nIndicateurs de l'article (moyenne ± écart-type) :\n")
-        md.append(en_markdown(art.reset_index()))
-
-        if scenario.startswith("article"):
-            print("\nTable VII de l'article (EV2Gym 1.0) :")
-            print(ARTICLE.to_string(index=False))
-            md.append("\n\nTable VII de l'article (EV2Gym 1.0, 100 tirages) :\n")
-            md.append(en_markdown(ARTICLE))
-
-    projet = df[df["scénario"] == df["scénario"].iloc[0]]
-    print(f"\nSolaire sous la limite basse sans véhicule : "
-          f"{projet['en dessous sans VE'].mean():.2f} kWh/jour")
-
-    with open("results/eval_rl.md", "w", encoding="utf-8") as f:
+          "Profit = électricité seule, comme dans l'article.\n",
+          en_markdown(moy.round(2).reset_index()),
+          f"\n\nÉcart apparié avec « {REFERENCE} » (moyenne ± erreur-type) :\n",
+          en_markdown(ecarts),
+          "\n\nIndicateurs de l'article (moyenne ± écart-type) :\n",
+          en_markdown(art.reset_index()),
+          "\n\nTable VII de l'article (EV2Gym 1.0, revente x1,2, 100 tirages) :\n",
+          en_markdown(ARTICLE)]
+    with open(f"results/{nom}.md", "w", encoding="utf-8") as f:
         f.write("\n".join(md) + "\n")
-    print("Résultats écrits dans results/eval_rl2.csv et results/eval_rl2.md")
+    print(f"Résultats écrits dans results/{nom}.csv et results/{nom}.md")
 
 
 if __name__ == "__main__":
