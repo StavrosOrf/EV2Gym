@@ -1,0 +1,29 @@
+import os
+from stable_baselines3 import PPO
+from stable_baselines3.common.env_util import make_vec_env
+from stable_baselines3.common.vec_env import VecNormalize
+from stable_baselines3.common.callbacks import CheckpointCallback
+from ev2gym.models.ev2gym_env import EV2Gym
+from ev2gym.rl_agent.reward import recompense_v2g
+from ev2gym.rl_agent.reward import recompense_v2g_dense
+from ev2gym.rl_agent.reward import recompense_v4
+from ev2gym.rl_agent.etat import etat_v2g
+from ev2gym.securite import CoucheSecurite
+
+def creer_env():
+    return CoucheSecurite(EV2Gym(config_file="ev2gym/example_config_files/V2GProfitPlusLoads.yaml",
+                                 reward_function=recompense_v4, state_function=etat_v2g))
+
+env = make_vec_env(creer_env, n_envs=1, seed=0)
+env = VecNormalize(env, norm_obs=True, norm_reward=True, gamma=0.99)
+
+model = PPO("MlpPolicy", env,
+            n_steps=850, batch_size=425, n_epochs=10,
+            learning_rate=3e-4,
+            target_kl=0.02,
+            gamma=0.99, seed=0, verbose=1)
+sauvegardes = CheckpointCallback(save_freq=100_000, save_path="results/ppo_g2v_ckpt",
+                                 name_prefix="ppo", save_vecnormalize=True)
+model.learn(total_timesteps=600_000, callback=sauvegardes)
+model.save("results/ppo_g2v")
+env.save("results/ppo_g2v_vecnormalize.pkl")
