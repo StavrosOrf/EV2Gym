@@ -11,7 +11,7 @@ from ev2gym.rl_agent.etat import etat_v2g
 from ev2gym.securite import CoucheSecurite
 
 def creer_env():
-    return CoucheSecurite(EV2Gym(config_file="ev2gym/example_config_files/V2GProfitPlusLoads.yaml",
+    return CoucheSecurite(EV2Gym(config_file="ev2gym/example_config_files/rl_config.yaml",
                                  reward_function=recompense_v4, state_function=etat_v2g))
 
 env = make_vec_env(creer_env, n_envs=1, seed=0)
