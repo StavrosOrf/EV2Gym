@@ -7,7 +7,7 @@ from ev2gym.rl_agent.reward import recompense_v2g
 from ev2gym.rl_agent.etat import etat_v2g
 
 def creer_env():
-    return EV2Gym(config_file="ev2gym/example_config_files/V2GProfitPlusLoads.yaml",
+    return EV2Gym(config_file="ev2gym/example_config_files/config.yaml",
                   reward_function=recompense_v2g, state_function=etat_v2g)
 
 env = make_vec_env(creer_env, n_envs=1, seed=0)        # ajoute aussi un Monitor (récompense par journée)
