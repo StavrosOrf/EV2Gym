@@ -4,9 +4,15 @@
 import math
 import numpy as np
 from ev2gym.rl_agent.degradation import usure_ev
+from ev2gym.rl_agent.degradation import usure_du_pas
 
 PRIX_KWH_BATTERIE = 120.0   # €/kWh de batterie neuve
 FIN_DE_VIE = 0.2            # batterie usée après 20 % de perte de capacité
+W_SURCHARGE = 50.0 
+
+W_MANQUANT_B = 20.0    # €/kWh non livré : manquer de service coûte plus que tout le reste
+W_HAUT_B     = 50.0    # €/kWh au-dessus de la limite haute : risque physique
+W_BAS_B      = 0.2 
 
 def SquaredTrackingErrorReward(env,*args):
     '''This reward function is the squared tracking error that uses the minimum of the power setpoints and the charge power potential
@@ -163,11 +169,45 @@ def recompense_v2g(env, total_costs, user_satisfaction_list, *args):
         d_cal, d_cyc = usure_ev(ev)
         prix_batterie = PRIX_KWH_BATTERIE * ev.battery_capacity / FIN_DE_VIE
         reward -= prix_batterie * (d_cal + d_cyc)
-
-    W_SURCHARGE = 50.0       
+      
     surcharge = sum(tr.get_how_overloaded() for tr in env.transformers) * env.timescale / 60   # kWh
     reward -= W_SURCHARGE * surcharge
     return (reward + user_costs)
+
+def recompense_v2g_dense(env, total_costs, user_satisfaction_list, *args):
+    reward = total_costs
+
+    user_costs = 0
+    for ev in env.departing_evs:
+        cible = min(ev.desired_capacity, ev.max_energy_AFAP)
+        if cible > ev.current_capacity:
+            user_costs += -5 * (cible - ev.current_capacity)
+
+    reward -= usure_du_pas(env, PRIX_KWH_BATTERIE, FIN_DE_VIE)   # usure, à chaque pas
+
+    surcharge = sum(tr.get_how_overloaded() for tr in env.transformers) * env.timescale / 60
+    reward -= W_SURCHARGE * surcharge
+
+    return reward + user_costs
+
+def recompense_v4(env, total_costs, user_satisfaction_list, *args):
+    reward = total_costs
+
+    for ev in env.departing_evs:
+        cible = min(ev.desired_capacity, ev.max_energy_AFAP)
+        if cible > ev.current_capacity:
+            reward -= W_MANQUANT_B * (cible - ev.current_capacity)
+
+    reward -= usure_du_pas(env, PRIX_KWH_BATTERIE, FIN_DE_VIE)
+
+    dt = env.timescale / 60
+    for tr in env.transformers:
+        t = tr.current_step
+        P = tr.current_power
+        reward -= W_HAUT_B * max(0.0, P - tr.max_power[t]) * dt
+        reward -= W_BAS_B  * max(0.0, tr.min_power[t] - P) * dt
+
+    return reward
 
 
 def V2G_costs_simple(env, total_costs, user_satisfaction_list, *args):
