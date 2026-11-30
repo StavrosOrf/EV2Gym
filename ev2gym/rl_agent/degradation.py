@@ -64,3 +64,28 @@ def usure_ev(ev, t_depart=None):
         t_depart = ev.time_of_departure
     return usure(ev.historic_soc, ev.active_steps, ev.abs_total_energy_exchanged,
                  ev.time_of_arrival, t_depart, ev.timescale, ev.get_soc())
+
+def usure_du_pas(env, prix_kwh_batterie=120.0, fin_de_vie=0.2):
+    """Usure « dense » en euros pour le pas qui vient d'être simulé (à appeler dans la récompense).
+
+    Pour chaque voiture, D(t) = usure si elle partait à la fin du pas t (perte de capacité,
+    convertie en euros). On facture D(t) - D(t-1). La somme sur le séjour vaut exactement
+    l'usure qu'EV2Gym calcule au départ (les termes s'annulent deux à deux).
+
+    La valeur précédente est gardée sur la voiture elle-même (attribut `_usure_prec`).
+    """
+    t = env.current_step - 1                       # pas qui vient d'être simulé
+    voitures = [ev for cs in env.charging_stations for ev in cs.evs_connected if ev is not None]
+    voitures += list(env.departing_evs)            # parties à ce pas (déjà retirées des bornes)
+
+    total = 0.0
+    for ev in voitures:
+        if len(ev.historic_soc) == 0:              # arrivée à la fin de ce pas : pas encore chargée
+            continue
+        fin = min(t, ev.time_of_departure)
+        d_cal, d_cyc = usure_ev(ev, t_depart=fin)
+        prix = prix_kwh_batterie * ev.battery_capacity / fin_de_vie
+        D = prix * (d_cal + d_cyc)
+        total += D - getattr(ev, "_usure_prec", 0.0)
+        ev._usure_prec = D
+    return total
